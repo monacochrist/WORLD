@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>World Aggregator</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: sans-serif; background: #0a0a0a; color: white; padding: 2rem 2rem 5rem; }
+    h1 { text-align: center; margin-bottom: 2rem; }
+    .artist { background: rgba(255,255,255,0.05); border-radius: 12px; padding: 1.5rem; margin-bottom: 2rem; }
+    .artist h2 { margin: 0 0 0.5rem; }
+    .artist .domain { font-size: 0.85rem; opacity: 0.6; }
+    .album-box { background: rgba(255,255,255,0.08); border-radius: 8px; padding: 0.8rem; margin: 0.5rem 0; }
+    .album-box h3 { margin: 0 0 0.3rem; font-size: 1rem; }
+    .album-box h3 img { width: 40px; height: 40px; border-radius: 4px; vertical-align: middle; margin-right: 0.5rem; object-fit: cover; }
+    .track-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.2rem 0; font-size: 0.9rem; }
+    .track-row .play-btn {
+      background: transparent; border: 1px solid rgba(255,255,255,0.3); color: white;
+      cursor: pointer; border-radius: 50%; width: 1.8rem; height: 1.8rem;
+      display: flex; align-items: center; justify-content: center; font-size: 0.8rem;
+    }
+    .track-row .play-btn:hover { background: rgba(255,255,255,0.1); }
+    .track-row .add-btn {
+      background: transparent; border: none; color: #4ade80; cursor: pointer; font-size: 1.1rem;
+    }
+    .error { color: #f87171; font-size: 0.85rem; }
+    .monthly { font-size: 0.75rem; opacity: 0.6; font-weight: normal; margin-left: 0.5rem; }
+    .streams { font-size: 0.75rem; opacity: 0.5; font-family: monospace; }
+    .refresh { text-align: center; margin-bottom: 1rem; }
+    .refresh a { color: #60a5fa; font-size: 0.85rem; }
+    #playlist-bar {
+      position: fixed; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,0.95);
+      border-top: 1px solid rgba(255,255,255,0.1); padding: 0.8rem 2rem;
+      display: flex; align-items: center; gap: 1rem; z-index: 999; flex-wrap: wrap;
+    }
+    #playlist-bar input { padding: 0.4rem; border-radius: 4px; border: none; background: #222; color: white; }
+    #playlist-bar button { padding: 0.4rem 0.8rem; border-radius: 4px; border: none; cursor: pointer; font-weight: bold; }
+    .save-btn { background: #4ade80; color: black; }
+    .clear-btn { background: #f87171; color: white; }
+    #playlist-tracks { display: flex; flex-wrap: wrap; gap: 0.3rem; flex: 1; min-width: 200px; }
+    .playlist-track { background: rgba(255,255,255,0.1); padding: 0.25rem 0.5rem; border-radius: 4px; font-size: 0.8rem; white-space: nowrap; }
+    .playlist-track .rm { cursor: pointer; margin-left: 0.3rem; opacity: 0.5; }
+    .playlist-track .rm:hover { opacity: 1; }
+    #load-playlist select { background: #222; color: white; border: 1px solid rgba(255,255,255,0.2); padding: 0.3rem; border-radius: 4px; font-size: 0.8rem; }
+  </style>
+</head>
+<body>
+  <h1>World Aggregator</h1>
+  <div class="refresh"><a href="/api/refresh">&#x21bb; Refresh all artist data</a></div>
+
+  {{range .}}
+  <div class="artist">
+    <h2>
+      {{.Name}}
+      <span class="monthly">{{.ActiveUsers}} active listeners</span>
+    </h2>
+    <div class="domain">{{.Domain}}</div>
+
+    {{if .Err}}
+      <div class="error">{{.Err}}</div>
+    {{else}}
+      {{$domain := .Domain}}
+      {{$name := .Name}}
+
+      {{if .Data.Albums}}
+        {{range .Data.Albums}}
+        <div class="album-box">
+          <h3>
+            {{if .ImageURL}}<img src="{{imgSrc $domain .ImageURL}}" alt="">{{end}}
+            {{.Name}}
+          </h3>
+          {{range .Tracks}}
+          <div class="track-row">
+            <button class="play-btn" onclick="playAudio('{{$domain}}', '{{.URL}}')">&#9654;</button>
+            <span>{{.Name}}</span>
+            {{if .Streams}}<span class="streams">{{.Streams}}</span>{{end}}
+            <button class="add-btn" title="Add to playlist" onclick="addToPlaylist('{{$name}}', '{{.Name}}', '{{.URL}}', '{{$domain}}')">+</button>
+          </div>
+          {{end}}
+        </div>
+        {{end}}
+      {{end}}
+    {{end}}
+  </div>
+  {{end}}
+
+  <div id="playlist-bar">
+    <div id="playlist-tracks"></div>
+    <input id="playlist-name" placeholder="Playlist name">
+    <button class="save-btn" onclick="savePlaylist()">Save</button>
+    <button class="clear-btn" onclick="clearPlaylist()">Clear</button>
+    <span id="load-playlist">
+      Load: <select onchange="loadPlaylist(this.value)">
+        <option value="">--</option>
+      </select>
+    </span>
+  </div>
+
+  <script>
+    let playlist = [];
+
+    function playAudio(domain, url) {
+      const src = url.startsWith('http') ? url : 'https://' + domain + '/audio/' + url;
+      const a = new Audio(src);
+      a.play();
+    }
+
+    function addToPlaylist(artist, name, url, domain) {
+      playlist.push({artist, name, url, domain});
+      renderPlaylist();
+    }
+
+    function renderPlaylist() {
+      const c = document.getElementById('playlist-tracks');
+      c.innerHTML = '';
+      playlist.forEach((t, i) => {
+        const d = document.createElement('span');
+        d.className = 'playlist-track';
+        d.innerHTML = t.artist + ' - ' + t.name + '<span class="rm" onclick="removeTrack(' + i + ')">&#x2715;</span>';
+        c.appendChild(d);
+      });
+    }
+
+    function removeTrack(i) {
+      playlist.splice(i, 1);
+      renderPlaylist();
+    }
+
+    function clearPlaylist() {
+      playlist = [];
+      renderPlaylist();
+    }
+
+    function savePlaylist() {
+      const name = document.getElementById('playlist-name').value;
+      if (!name) return alert('Enter a name');
+      fetch('/api/playlists', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name, tracks: playlist})
+      }).then(r => r.json()).then(d => {
+        document.getElementById('playlist-name').value = '';
+        playlist = [];
+        renderPlaylist();
+        updatePlaylistSelect(d);
+      });
+    }
+
+    function updatePlaylistSelect(lists) {
+      const s = document.querySelector('#load-playlist select');
+      s.innerHTML = '<option value="">--</option>';
+      lists.forEach((l, i) => {
+        const o = document.createElement('option');
+        o.value = i;
+        o.textContent = l.name;
+        s.appendChild(o);
+      });
+    }
+
+    function loadPlaylist(idx) {
+      if (idx === '') return;
+      fetch('/api/playlists').then(r => r.json()).then(d => {
+        const p = d[idx];
+        if (p) { playlist = p.tracks; renderPlaylist(); }
+      });
+    }
+
+    fetch('/api/playlists').then(r => r.json()).then(d => updatePlaylistSelect(d));
+  </script>
+</body>
+</html>
