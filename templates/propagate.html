@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Propagating login...</title>
+  <style>
+    body { margin: 0; font-family: sans-serif; background: #0a0a0a; color: white;
+           display: flex; align-items: center; justify-content: center; min-height: 100vh; }
+    .box { text-align: center; max-width: 400px; }
+    h2 { margin-bottom: 1rem; font-size: 1rem; }
+    .job { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0; font-size: 0.85rem; }
+    .spinner { border: 2px solid rgba(255,255,255,0.1); border-top: 2px solid white;
+               border-radius: 50%; width: 14px; height: 14px; animation: spin 0.8s linear infinite;
+               display: inline-block; flex-shrink: 0; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .done { color: #4ade80; }
+    .fail { color: #f87171; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <h2>Propagating login to all artists...</h2>
+    <div id="jobs">
+      {{range .}}
+      <div class="job" id="job-{{.Domain}}">
+        <span class="spinner" id="spin-{{.Domain}}"></span>
+        <span id="name-{{.Domain}}">{{.Name}}</span>
+        <span class="hidden" id="result-{{.Domain}}"></span>
+      </div>
+      <iframe src="{{.URL}}" class="hidden" onload="done('{{.Domain}}')" onerror="fail('{{.Domain}}')"></iframe>
+      {{end}}
+    </div>
+    <p id="summary" class="hidden" style="margin-top:1rem">
+      <a href="/" style="color:#60a5fa">Return to aggregator</a>
+    </p>
+  </div>
+  <script>
+    let pending = {{count}};
+    function done(domain) {
+      document.getElementById('spin-' + domain).className = 'done';
+      document.getElementById('result-' + domain).textContent = ' ✓';
+      document.getElementById('result-' + domain).className = 'done';
+      pending--;
+      if (pending === 0) document.getElementById('summary').className = '';
+    }
+    function fail(domain) {
+      document.getElementById('spin-' + domain).className = 'fail';
+      document.getElementById('result-' + domain).textContent = ' ✗';
+      document.getElementById('result-' + domain).className = 'fail';
+      pending--;
+      if (pending === 0) document.getElementById('summary').className = '';
+    }
+    // Fallback: mark done after 3s if iframe doesn't fire
+    setTimeout(function() {
+      if (pending > 0) {
+        document.querySelectorAll('.job').forEach(function(el) {
+          var domain = el.id.replace('job-', '');
+          if (!el.querySelector('.done, .fail')) {
+            document.getElementById('spin-' + domain).className = 'done';
+            document.getElementById('result-' + domain).textContent = ' ✓';
+            document.getElementById('result-' + domain).className = 'done';
+            pending--;
+          }
+        });
+        if (pending === 0) document.getElementById('summary').className = '';
+      }
+    }, 3000);
+  </script>
+</body>
+</html>

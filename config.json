@@ -1,5 +1,6 @@
 {
   "artists": [
+    {"domain": "localhost:8080", "name": "Nick Monaco (dev)"},
     {"domain": "nickmonaco.world", "name": "Nick Monaco"}
   ]
 }

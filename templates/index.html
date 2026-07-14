@@ -23,10 +23,22 @@
       background: transparent; border: none; color: #4ade80; cursor: pointer; font-size: 1.1rem;
     }
     .error { color: #f87171; font-size: 0.85rem; }
+    .login-status { font-size: 0.78rem; opacity: 0.8; margin: 0.2rem 0; }
+    .not-logged-in { color: #f87171; }
+    .diff-login { color: #60a5fa; font-size: 0.75rem; cursor: pointer; }
+    .sep { opacity: 0.3; }
     .monthly { font-size: 0.75rem; opacity: 0.6; font-weight: normal; margin-left: 0.5rem; }
+    .tokens { font-size: 0.75rem; opacity: 0.5; font-weight: normal; margin-left: 0.5rem; }
+    .seconds { font-size: 0.75rem; opacity: 0.5; font-weight: normal; margin-left: 0.5rem; }
     .streams { font-size: 0.75rem; opacity: 0.5; font-family: monospace; }
     .refresh { text-align: center; margin-bottom: 1rem; }
     .refresh a { color: #60a5fa; font-size: 0.85rem; }
+    #user-area { text-align: center; font-size: 0.85rem; margin-bottom: 1rem; color: rgba(255,255,255,0.7); }
+    #user-area input { padding: 0.4rem; border-radius: 4px; border: none; background: #222; color: white; width: 200px; }
+    #user-area button { padding: 0.4rem 0.8rem; border-radius: 4px; border: none; cursor: pointer; font-weight: bold; background: #4ade80; color: black; }
+    #user-area button:disabled { opacity: 0.6; }
+    #login-status { font-size: 0.75rem; margin-top: 0.3rem; color: rgba(255,255,255,0.6); }
+    #user-area a { color: #60a5fa; cursor: pointer; margin-left: 0.3rem; }
     #playlist-bar {
       position: fixed; bottom: 0; left: 0; right: 0; background: rgba(0,0,0,0.95);
       border-top: 1px solid rgba(255,255,255,0.1); padding: 0.8rem 2rem;
@@ -45,15 +57,42 @@
 </head>
 <body>
   <h1>World Aggregator</h1>
+  <div id="user-area">
+    <div id="login-form">
+      <input type="email" id="email-input" placeholder="your@email.com" autocomplete="email">
+      <button id="login-btn" onclick="sendMagicLink()">Send Magic Link</button>
+      <div id="login-status"></div>
+    </div>
+    <div id="user-info" style="display:none">
+      <span id="user-email"></span>
+      <a onclick="logout()" style="color:#f87171;cursor:pointer;margin-left:0.3rem">&#x2715;</a>
+      <span style="margin-left:0.5rem">|</span>
+      <a href="/api/propagate" style="color:#60a5fa;margin-left:0.5rem;font-size:0.8rem">&#x21bb; Propagate to artists</a>
+    </div>
+  </div>
   <div class="refresh"><a href="/api/refresh">&#x21bb; Refresh all artist data</a></div>
 
-  {{range .}}
+  <script>const artistDomains = {{.ArtistsJSON}};</script>
+  <script>const streamCountsData = {{.StreamCounts}};</script>
+  {{range .Artists}}
   <div class="artist">
     <h2>
       {{.Name}}
       <span class="monthly">{{.ActiveUsers}} active listeners</span>
     </h2>
-    <div class="domain">{{.Domain}}</div>
+    <div class="domain">
+      {{.Domain}}
+      <span class="tokens">{{.TokenSupply}} tokens</span>
+      <span class="seconds" data-domain="{{.Domain}}">{{.TotalSeconds}} seconds</span>
+    </div>
+    <div class="login-status" id="status-{{.Domain}}">
+      <span class="not-logged-in">Checking...</span>
+      &nbsp;<a class="diff-login" href="#" onclick="diffLogin('{{.Domain}}');return false">Login with diff email</a>
+      {{if .Domain}}
+      &nbsp;<span class="sep">|</span>&nbsp;
+      <a class="diff-login" href="#" onclick="ssoRedirect('{{.Domain}}');return false">Login on artist site</a>
+      {{end}}
+    </div>
 
     {{if .Err}}
       <div class="error">{{.Err}}</div>
@@ -72,7 +111,7 @@
           <div class="track-row">
             <button class="play-btn" onclick="playAudio('{{$domain}}', '{{.URL}}')">&#9654;</button>
             <span>{{.Name}}</span>
-            {{if .Streams}}<span class="streams">{{.Streams}}</span>{{end}}
+            <span class="streams" data-domain="{{$domain}}" data-filename="{{.URL}}"></span>
             <button class="add-btn" title="Add to playlist" onclick="addToPlaylist('{{$name}}', '{{.Name}}', '{{.URL}}', '{{$domain}}')">+</button>
           </div>
           {{end}}
@@ -98,10 +137,250 @@
   <script>
     let playlist = [];
 
+    function getCookie(name) {
+      const m = document.cookie.match(new RegExp('(^| )' + name + '=([^;]+)'));
+      return m ? decodeURIComponent(m[2]) : null;
+    }
+
+    function checkStatus() {
+      const email = getCookie('email');
+      if (!email) {
+        artistDomains.forEach(a => {
+          document.getElementById('status-' + a.domain).innerHTML = '<span class="not-logged-in">Login to check status</span>';
+        });
+        return;
+      }
+      fetch('/api/propagation-status?email=' + encodeURIComponent(email))
+        .then(r => r.json())
+        .then(d => {
+          const propagated = d.propagated || [];
+          artistDomains.forEach(a => {
+            const el = document.getElementById('status-' + a.domain);
+            if (propagated.includes(a.domain)) {
+              el.innerHTML = 'Logged in as <strong>' + email + '</strong> &nbsp;<a class="diff-login" href="#" onclick="diffLogin(\'' + a.domain + '\');return false">Login with diff email</a>';
+            } else {
+              el.innerHTML = '<span class="not-logged-in">Not logged in</span> &nbsp;<a class="diff-login" href="#" onclick="diffLogin(\'' + a.domain + '\');return false">Login with diff email</a>';
+            }
+          });
+        })
+        .catch(() => {});
+    }
+
+    function ssoRedirect(domain) {
+      const email = getCookie('email');
+      if (!email) return alert('Login on the aggregator first');
+      fetch('/api/sso-login-as', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({email, domain})
+      }).then(r => r.json()).then(d => {
+        if (d.url) window.location.href = d.url;
+        else alert(d.error || 'Error');
+      });
+    }
+
+    function diffLogin(domain) {
+      const email = prompt('Enter email for ' + domain + ':');
+      if (!email || !email.includes('@')) return;
+      fetch('/api/sso-login-as', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({email, domain})
+      }).then(r => r.json()).then(d => {
+        if (d.url) {
+          const iframe = document.createElement('iframe');
+          iframe.style.display = 'none';
+          iframe.src = d.url + '&iframe=1';
+          document.body.appendChild(iframe);
+          setTimeout(() => {
+            document.body.removeChild(iframe);
+    // Periodically refresh seconds count
+    setInterval(function() {
+      artistDomains.forEach(function(a) {
+        var proto = a.domain.includes('localhost') ? 'http://' : 'https://';
+        fetch(proto + a.domain + '/api/public/total-seconds')
+          .then(function(r) { return r.json(); })
+          .then(function(d) {
+            var el = document.querySelector('.seconds[data-domain="' + a.domain + '"]');
+            if (el) el.textContent = d.total_seconds + ' seconds';
+          }).catch(function() {});
+      });
+    }, 15000);
+
+    checkStatus();
+          }, 2000);
+        } else alert(d.error || 'Error');
+      });
+    }
+
+    function sendMagicLink() {
+      const email = document.getElementById('email-input').value.trim();
+      if (!email || !email.includes('@')) return alert('Enter a valid email');
+      const btn = document.getElementById('login-btn');
+      const status = document.getElementById('login-status');
+      btn.disabled = true;
+      btn.textContent = 'Sending...';
+      fetch('/api/send-magic-link', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({email})
+      }).then(r => r.json()).then(d => {
+        if (d.ok) {
+          btn.textContent = 'Sent!';
+          status.textContent = 'Check your email for the magic link.';
+        } else {
+          alert(d.error || 'Error');
+          btn.disabled = false;
+          btn.textContent = 'Send Magic Link';
+        }
+      }).catch(() => {
+        alert('Network error');
+        btn.disabled = false;
+        btn.textContent = 'Send Magic Link';
+      });
+    }
+
+    function logout() {
+      document.cookie = 'email=;path=/;max-age=0';
+      document.getElementById('user-info').style.display = 'none';
+      document.getElementById('login-form').style.display = 'block';
+    }
+
+    // Populate stream counts
+    document.querySelectorAll('.streams[data-filename]').forEach(function(el) {
+      var domain = el.dataset.domain;
+      var fname = el.dataset.filename;
+      if (streamCountsData[domain] && streamCountsData[domain][fname]) {
+        el.textContent = Math.floor(streamCountsData[domain][fname] / 30) + ' plays';
+      }
+    });
+
+    const userEmail = getCookie('email');
+    if (userEmail) {
+      document.getElementById('login-form').style.display = 'none';
+      document.getElementById('user-info').style.display = 'block';
+      document.getElementById('user-email').textContent = userEmail;
+    }
+
+    checkStatus();
+    
+
+    const ssoToken = '{{.SSOToken}}';
+    var serverSecs = {}; // { domain: latestTotalSeconds from API }
+    var audioState = {}; // { domain_url: { total, playStart, interval, lastReport } }
+
+    // Initial fetch of server seconds per domain
+    artistDomains.forEach(function(a) {
+      var p = a.domain.includes('localhost') ? 'http://' : 'https://';
+      fetch(p + a.domain + '/api/public/total-seconds')
+        .then(function(r) { return r.json(); })
+        .then(function(d) { serverSecs[a.domain] = d.total_seconds; })
+        .catch(function() { serverSecs[a.domain] = 0; });
+    });
+
+    function refreshDisplay(domain) {
+      var p = domain.includes('localhost') ? 'http://' : 'https://';
+      fetch(p + domain + '/api/public/total-seconds')
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          serverSecs[domain] = d.total_seconds;
+          updateSecondsDisplay(domain);
+        }).catch(function() {});
+      fetch(p + domain + '/api/public/stream-counts')
+        .then(function(r) { return r.json(); })
+        .then(function(d) {
+          var els = document.querySelectorAll('.streams[data-domain="' + domain + '"]');
+          els.forEach(function(e) {
+            var fn = e.dataset.filename;
+            if (d[fn]) e.textContent = Math.floor(d[fn] / 30) + ' plays';
+          });
+        }).catch(function() {});
+    }
+
+    function updateSecondsDisplay(domain) {
+      var extra = 0;
+      for (var k in audioState) {
+        if (k.endsWith('_' + domain)) {
+          var s = audioState[k];
+          var current = s.total + (s.playStart > 0 ? (Date.now() - s.playStart) / 1000 : 0);
+          extra += current - (s.lastReport);
+        }
+      }
+      var el = document.querySelector('.seconds[data-domain="' + domain + '"]');
+      var displayVal = Math.floor(extra);
+      if (el) el.textContent = displayVal + ' / 30 seconds';
+    }
+
+    function reportPlay(domain, url, seconds) {
+      var email = getCookie('email');
+      var p = domain.includes('localhost') ? 'http://' : 'https://';
+      fetch(p + domain + '/api/public/report-stream', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({filename: url, email: email || '', seconds: seconds})
+      }).then(function(r) { return r.json(); }).then(function(d) {
+        if (d && d.ok) {
+          serverSecs[domain] = (serverSecs[domain] || 0) + seconds;
+          updateSecondsDisplay(domain);
+          refreshDisplay(domain);
+        }
+      }).catch(function() {});
+    }
+
     function playAudio(domain, url) {
-      const src = url.startsWith('http') ? url : 'https://' + domain + '/audio/' + url;
-      const a = new Audio(src);
+      var key = domain + '_' + url;
+      if (!audioState[key]) audioState[key] = { total: 0, playStart: 0, interval: null, lastReport: 0 };
+      var state = audioState[key];
+
+      var src = url.startsWith('http') ? url : (domain.includes('localhost') ? 'http://' : 'https://') + domain + '/audio/' + url;
+      if (ssoToken) src += (src.includes('?') ? '&' : '?') + 'sso_token=' + ssoToken;
+      var a = new Audio(src);
+
+      // Pause any other audio from this domain
+      for (var k in audioState) {
+        if (k !== key && audioState[k].interval) {
+          var other = audioState[k];
+          if (other.interval) { clearInterval(other.interval); other.interval = null; }
+          if (other.playStart > 0) {
+            other.total += (Date.now() - other.playStart) / 1000;
+            other.playStart = 0;
+          }
+        }
+      }
+
       a.play();
+      state.playStart = Date.now();
+
+      if (!state.interval) {
+        state.interval = setInterval(function() {
+          updateSecondsDisplay(domain);
+          if (state.playStart > 0) {
+            var elapsed = (Date.now() - state.playStart) / 1000;
+            var total = state.total + elapsed;
+            var reports = Math.floor(total / 30) - Math.floor(state.lastReport / 30);
+            if (reports > 0) {
+              var toReport = reports * 30;
+              state.lastReport += toReport;
+              reportPlay(domain, url, toReport);
+            }
+          }
+        }, 1000);
+      }
+
+      a.onpause = function() {
+        if (state.playStart > 0) {
+          state.total += (Date.now() - state.playStart) / 1000;
+          state.playStart = 0;
+        }
+        updateSecondsDisplay(domain);
+      };
+      a.onplay = function() { state.playStart = Date.now(); };
+      a.onended = function() {
+        if (state.playStart > 0) {
+          state.total += (Date.now() - state.playStart) / 1000;
+          state.playStart = 0;
+        }
+        updateSecondsDisplay(domain);
+      };
     }
 
     function addToPlaylist(artist, name, url, domain) {
